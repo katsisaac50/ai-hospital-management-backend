@@ -1,16 +1,14 @@
 const ErrorResponse = require('../utils/errorResponse');
 const asyncHandler = require('../utils/async');
-const { Configuration, OpenAIApi } = require("openai");
+const OpenAI = require("openai");
 const dotenv = require("dotenv");
 const ChatLog = require("../models/chatLog.model");
 
 dotenv.config();
 
-const openai = new OpenAIApi(
-  new Configuration({
-    apiKey: process.env.OPENAI_API_KEY,
-  })
-);
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+});
 
 // @desc    Stream AI response & save chat log
 // @route   POST /api/v1/ai
@@ -103,13 +101,20 @@ exports.askAI = asyncHandler(async (req, res, next) => {
 // @route   GET /api/v1/ai
 // @access  Private (admin, doctor, receptionist)
 exports.getAIHistory = asyncHandler(async (req, res, next) => {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
   try {
     const logs = await ChatLog.find()
       .populate("user", "name email")
       .populate("patient", "fullName patientId")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit);
 
-    res.json(logs);
+      const total = await ChatLog.countDocuments();
+
+    res.json({ total, page, pages: Math.ceil(total / limit), logs });
   } catch (error) {
     console.error("Error fetching chat logs:", error);
     res.status(500).json({ message: "Failed to load chat logs" });
