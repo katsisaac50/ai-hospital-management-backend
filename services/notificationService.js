@@ -1,5 +1,6 @@
 // services/notificationService.js
 const EmailSender = require('./emailSender');
+const smsService = require('./smsService');
 
 class NotificationService {
   
@@ -19,6 +20,12 @@ class NotificationService {
           text,
           html: this.createPaymentHtmlTemplate(subject, text)
         });
+      }
+
+      // Send SMS if patient phone exists
+      const patientPhone = payment.patient.phone || payment.phone || (await this.getPatientPhone(payment.patient));
+      if (patientPhone) {
+        await smsService.sendSMS({ to: patientPhone, body: `${subject}\n${text}` });
       }
       
       // TODO: Add SMS, push notifications, etc.
@@ -44,6 +51,11 @@ class NotificationService {
           html: this.createPaymentHtmlTemplate(subject, text)
         });
       }
+
+      const patientPhone = payment.patient.phone || payment.phone || (await this.getPatientPhone(payment.patient));
+      if (patientPhone) {
+        await smsService.sendSMS({ to: patientPhone, body: `${subject}\n${text}` });
+      }
       
     } catch (error) {
       console.error('Failed to send payment cancelled notification:', error);
@@ -66,6 +78,11 @@ class NotificationService {
           html: this.createPaymentHtmlTemplate(subject, text)
         });
       }
+
+      const patientPhone = payment.patient.phone || payment.phone || (await this.getPatientPhone(payment.patient));
+      if (patientPhone) {
+        await smsService.sendSMS({ to: patientPhone, body: `${subject}\n${text}` });
+      }
       
     } catch (error) {
       console.error('Failed to send payment reminder:', error);
@@ -77,6 +94,12 @@ class NotificationService {
     const Patient = require('../models/patient.model');
     const patient = await Patient.findById(patientId).select('email');
     return patient ? patient.email : null;
+  }
+
+  static async getPatientPhone(patientId) {
+    const Patient = require('../models/patient.model');
+    const patient = await Patient.findById(patientId).select('phone');
+    return patient ? patient.phone : null;
   }
   
   // HTML template for payment emails

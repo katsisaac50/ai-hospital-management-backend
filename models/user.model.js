@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const config = require('../config/env');
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -72,6 +74,13 @@ userSchema.methods.changedPasswordAfter = function(JWTTimestamp) {
 // Match user entered password to hashed password in database
 userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
+};
+
+// Get signed JWT token
+userSchema.methods.getSignedJwtToken = function () {
+  return jwt.sign({ id: this._id, role: this.role }, config.JWT_SECRET, {
+    expiresIn: config.JWT_EXPIRE,
+  });
 };
 
 module.exports = mongoose.model('User', userSchema);

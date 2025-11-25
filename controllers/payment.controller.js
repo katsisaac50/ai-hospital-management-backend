@@ -6,6 +6,8 @@ const Billing = require('../models/billing.model');
 const PaymentService = require('../services/paymentService');
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const currencyUtils = require('../utils/currency.utils');
+const auditLogger = require('../utils/auditLogger');
+const metrics = require('../services/metricsService');
 
 // Initialize payment services
 const mobilePayService = require('../services/mobilepayService');
@@ -150,6 +152,16 @@ exports.createPaymentIntent = asyncHandler(async (req, res, next) => {
       paymentIntentId: paymentIntent.id,
       clientSecret: paymentIntent.client_secret
     }
+  });
+
+  // Audit: payment created (pending)
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'create',
+    resourceType: 'Payment',
+    resourceId: payment._id,
+    after: payment,
+    req,
   });
 
   res.status(200).json({
@@ -337,6 +349,7 @@ exports.verifyPayment = asyncHandler(async (req, res, next) => {
 // @route   POST /api/v1/payments/webhook/stripe
 // @access  Public
 exports.stripeWebhook = asyncHandler(async (req, res, next) => {
+  const start = Date.now();
   const sig = req.headers['stripe-signature'];
   const endpointSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
@@ -351,6 +364,9 @@ exports.stripeWebhook = asyncHandler(async (req, res, next) => {
   // Process the webhook event
   const payment = await PaymentService.processWebhook('stripe', event);
 
+  // Observe duration
+  try { metrics.webhookDurationHistogram.observe({ provider: 'stripe' }, Date.now() - start); } catch (e) {}
+
   res.status(200).json({ 
     success: true,
     received: true,
@@ -362,8 +378,18 @@ exports.stripeWebhook = asyncHandler(async (req, res, next) => {
 // @route   POST /api/v1/payments/webhook/mobilepay
 // @access  Public
 exports.mobilePayWebhook = asyncHandler(async (req, res, next) => {
+  const start = Date.now();
   try {
+    // Validate signature if provided
+    const valid = mobilePayService.validateWebhookSignature(req.headers, req.body);
+    if (!valid) {
+      console.warn('MobilePay webhook signature validation failed');
+      return next(new ErrorResponse('Invalid webhook signature', 400));
+    }
+
     const payment = await PaymentService.processWebhook('mobilepay', req.body);
+
+    try { metrics.webhookDurationHistogram.observe({ provider: 'mobilepay' }, Date.now() - start); } catch (e) {}
     res.status(200).json({ 
       success: true,
       received: true,
@@ -378,8 +404,17 @@ exports.mobilePayWebhook = asyncHandler(async (req, res, next) => {
 // @route   POST /api/v1/payments/webhook/mpesa
 // @access  Public
 exports.mpesaWebhook = asyncHandler(async (req, res, next) => {
+  const start = Date.now();
   try {
+    // Validate signature if present
+    const valid = mobileMoneyService.validateWebhookSignature(req.headers, req.body);
+    if (!valid) {
+      console.warn('M-Pesa webhook signature validation failed');
+      // Some M-Pesa providers don't sign; we allow optionally but log
+    }
+
     const payment = await PaymentService.processWebhook('mpesa', req.body);
+    try { metrics.webhookDurationHistogram.observe({ provider: 'mpesa' }, Date.now() - start); } catch (e) {}
     
     // M-Pesa expects specific response format
     res.status(200).json({
@@ -708,4 +743,110 @@ exports.cleanupExpiredPayments = asyncHandler(async (req, res, next) => {
     success: true,
     data: result
   });
+});
+
+// @desc    Handle Twilio SMS delivery webhook
+// @route   POST /api/v1/notifications/sms/webhook
+// @access  Public (webhook, validate Twilio auth token)
+exports.handleSmsDeliveryWebhook = asyncHandler(async (req, res, next) => {
+  const SMSDelivery = require('../models/smsDelivery.model');
+  const crypto = require('crypto');
+  
+  // Validate Twilio request signature
+  const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
+  const twilioUrl = process.env.TWILIO_WEBHOOK_URL || 'http://localhost:3000/api/v1/notifications/sms/webhook';
+  
+  if (twilioAuthToken) {
+    const signature = req.headers['x-twilio-signature'] || '';
+    const params = new URLSearchParams();
+    
+    // Build POST body for validation
+    for (const [key, value] of Object.entries(req.body)) {
+      if (typeof value === 'string') {
+        params.append(key, value);
+      }
+    }
+    
+    const hmac = crypto
+      .createHmac('sha1', twilioAuthToken)
+      .update(twilioUrl + params.toString())
+      .digest('base64');
+    
+    if (hmac !== signature) {
+      await auditLogger.log('SMS_WEBHOOK_INVALID_SIGNATURE', 'SECURITY', {
+        provider: 'twilio',
+        messageSid: req.body.MessageSid,
+        from: req.body.From,
+        to: req.body.To
+      });
+      return res.status(403).json({ error: 'Invalid signature' });
+    }
+  }
+  
+  const {
+    MessageSid,
+    MessageStatus,
+    ErrorCode,
+    ErrorMessage,
+    From,
+    To
+  } = req.body;
+  
+  try {
+    // Find or create SMS delivery record
+    let smsRecord = await SMSDelivery.findOne({ smsId: MessageSid });
+    
+    if (!smsRecord) {
+      smsRecord = await SMSDelivery.create({
+        smsId: MessageSid,
+        provider: 'twilio',
+        phoneNumber: To,
+        status: MessageStatus || 'sent'
+      });
+      try { metrics.smsCounter.inc({ status: smsRecord.status || 'sent' }); } catch (e) {}
+    } else {
+      // Update existing record with delivery status
+      smsRecord.status = MessageStatus || 'sent';
+      if (ErrorCode) {
+        smsRecord.errorCode = ErrorCode;
+        smsRecord.errorMessage = ErrorMessage;
+      }
+      if (MessageStatus === 'delivered') {
+        smsRecord.deliveredAt = new Date();
+      }
+      smsRecord.rawResponse = req.body;
+      await smsRecord.save();
+      try { metrics.smsCounter.inc({ status: smsRecord.status || 'sent' }); } catch (e) {}
+    }
+    
+    // If SMS was for a payment notification, audit it
+    if (smsRecord.paymentId) {
+      await auditLogger.log('SMS_DELIVERY_STATUS_UPDATE', 'NOTIFICATION', {
+        smsId: MessageSid,
+        paymentId: smsRecord.paymentId,
+        phoneNumber: To,
+        status: MessageStatus,
+        errorCode: ErrorCode
+      });
+    }
+    
+    // Log delivery status
+    const logger = require('../config/logger');
+    logger.info(`SMS Delivery Webhook: MessageSid=${MessageSid}, Status=${MessageStatus}, To=${To}`);
+    try {
+      // Decrement pending gauge when final status received
+      if (['delivered','undelivered','failed','sent'].includes((MessageStatus || '').toLowerCase())) {
+        try { metrics.smsDeliveryGauge.dec(); } catch (e) {}
+      }
+    } catch (e) {}
+    
+    // Return 200 OK to Twilio to acknowledge receipt
+    res.status(200).json({ success: true });
+  } catch (err) {
+    const logger = require('../config/logger');
+    logger.error('SMS Delivery Webhook Error:', err);
+    
+    // Still return 200 to Twilio even on error, to prevent retries
+    res.status(200).json({ received: true, error: err.message });
+  }
 });

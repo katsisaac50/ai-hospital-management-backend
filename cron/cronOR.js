@@ -3,6 +3,29 @@ const OperatingRoom = require("../models/operatingRoom.model");
 const Payment = require("../models/payment.model");
 const CronLog = require("../models/cronLog.model");
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+const { reindexChatSessions, reindexComponentDocs } = require("../utils/aiReindexer");
+
+/**
+ * 🧠 Nightly AI Embedding Reindexing
+ * Runs every night at 3:30 AM
+ */
+const aiEmbeddingReindexCron = () => {
+  cron.schedule("30 3 * * *", async () => {
+    const jobName = "ai-embedding-reindex";
+    console.log("🧠 Running nightly AI reindexing...");
+
+    try {
+      await reindexChatSessions(100);
+      await reindexComponentDocs(100);
+
+      await logCronJob(jobName, true, "AI embeddings successfully refreshed.");
+      console.log("✅ AI embedding reindex complete.");
+    } catch (error) {
+      console.error("❌ AI embedding reindex failed:", error);
+      await logCronJob(jobName, false, "AI reindexing failed", error);
+    }
+  });
+};
 
 // Helper function to log cron job results
 const logCronJob = async (jobName, success, details = '', error = null) => {
@@ -169,5 +192,6 @@ const paymentReconciliationCron = () => {
 module.exports = { 
   startORAutoReleaseCron, 
   cleaningToAvailableCron,
-  paymentReconciliationCron
+  paymentReconciliationCron,
+  aiEmbeddingReindexCron
 };

@@ -15,7 +15,8 @@ const {
   createManualPayment,
   getPaymentStats,
   refundPayment,
-  updatePaymentStatus
+  updatePaymentStatus,
+  handleSmsDeliveryWebhook
 } = require('../controllers/payment.controller');
 
 const { protect, authorize } = require('../middlewares/auth.middleware');
@@ -24,6 +25,7 @@ const { protect, authorize } = require('../middlewares/auth.middleware');
 router.post('/webhook/stripe', stripeWebhook);
 router.post('/webhook/mobilepay', mobilePayWebhook);
 router.post('/webhook/mpesa', mpesaWebhook);
+router.post('/notifications/sms/webhook', handleSmsDeliveryWebhook);
 
 // Protected routes
 router.use(protect);

@@ -81,6 +81,11 @@ const PaymentSchema = new mongoose.Schema({
     rawResponse: mongoose.Schema.Types.Mixed, // Complete provider response
     redirectUrl: String,        // For redirect-based payments
   },
+  // Keep track of processed provider webhook ids to avoid double-processing
+  processedWebhookIds: {
+    type: [String],
+    default: []
+  },
   metadata: {
     ipAddress: String,
     userAgent: String,
@@ -125,8 +130,8 @@ const PaymentSchema = new mongoose.Schema({
 });
 
 // Indexes for better query performance
-PaymentSchema.index({ paymentId: 1 }, { unique: true });
-PaymentSchema.index({ transactionId: 1 });
+// paymentId and transactionId are already declared as `unique: true` in the schema
+// so explicit duplicate index declarations were removed to avoid warnings.
 PaymentSchema.index({ billing: 1 });
 PaymentSchema.index({ patient: 1 });
 PaymentSchema.index({ status: 1 });

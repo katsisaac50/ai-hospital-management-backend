@@ -2,6 +2,7 @@ const Payment = require('../models/payment.model');
 const Billing = require('../models/billing.model');
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const currencyUtils = require("../utils/currency.utils");
+const metrics = require('./metricsService');
 
 class PaymentService {
 
@@ -267,14 +268,51 @@ async verifyAirtelPayment(transactionId) {
   // MobilePay webhook processing
   async processMobilePayWebhook(webhookData) {
     // Implement based on MobilePay webhook format
-    const payment = await Payment.findOne({
-      'providerData.paymentId': webhookData.payment_id
-    });
+    const webhookId = webhookData.id || webhookData.payment_id || webhookData.event_id || `mobilepay:${webhookData.payment_id}`;
+    const payment = await Payment.findOne({ 'providerData.paymentId': webhookData.payment_id });
 
-    if (payment && webhookData.status === 'completed') {
+    if (!payment) return null;
+
+    // Idempotency — skip if we've already processed this webhook id
+    if (webhookId && Array.isArray(payment.processedWebhookIds) && payment.processedWebhookIds.includes(webhookId)) {
+      try { metrics.webhookIdempotencyGauge.inc({ provider: 'mobilepay' }); } catch (e) {}
+      return payment; // already processed
+    }
+
+    if (webhookData.status === 'completed') {
+      const before = { status: payment.status };
       payment.status = 'completed';
       payment.providerData.rawResponse = webhookData;
-      return await payment.save();
+
+      // Add the webhook id so duplicates are ignored next time
+      if (webhookId) payment.processedWebhookIds = Array.from(new Set([...(payment.processedWebhookIds || []), webhookId]));
+
+      const saved = await payment.save();
+
+      // Audit: provider webhook processed
+      try {
+        const auditLogger = require('../utils/auditLogger');
+        auditLogger.log({
+          userId: null,
+          action: 'update',
+          resourceType: 'Payment',
+          resourceId: saved._id,
+          before,
+          after: saved,
+          meta: { provider: 'mobilepay', webhook: webhookData }
+        });
+      } catch (err) {
+        console.error('Failed to write audit from mobilepay webhook', err);
+      }
+
+      // Metrics
+      try {
+        metrics.webhookCounter.inc({ provider: 'mobilepay', type: 'callback', status: 'received' });
+        metrics.paymentCounter.inc({ method: payment.method || 'mobilepay', status: saved.status, provider: 'mobilepay' });
+        if (payment && payment.amountDisplay) metrics.paymentAmountHistogram.observe({ method: payment.method || 'mobilepay' }, Number(payment.amountDisplay));
+      } catch (e) {}
+
+      return saved;
     }
     
     return null;
@@ -295,12 +333,50 @@ async verifyAirtelPayment(transactionId) {
         'providerData.checkoutRequestId': stkCallback.CheckoutRequestID
       });
 
+
       if (payment) {
+        // use checkout id for idempotency
+        const webhookId = stkCallback.CheckoutRequestID ? `mpesa:${stkCallback.CheckoutRequestID}` : `mpesa:${transactionIdItem.Value}`;
+
+        if (webhookId && Array.isArray(payment.processedWebhookIds) && payment.processedWebhookIds.includes(webhookId)) {
+          try { metrics.webhookIdempotencyGauge.inc({ provider: 'mpesa' }); } catch (e) {}
+          return payment; // already processed
+        }
+
+        const before = { status: payment.status };
         payment.status = 'completed';
         payment.transactionId = transactionIdItem.Value;
         payment.providerData.receiptNumber = transactionIdItem.Value;
         payment.providerData.rawResponse = webhookData;
-        return await payment.save();
+
+        // mark as processed
+        if (webhookId) payment.processedWebhookIds = Array.from(new Set([...(payment.processedWebhookIds || []), webhookId]));
+
+        const saved = await payment.save();
+
+        try {
+          const auditLogger = require('../utils/auditLogger');
+          auditLogger.log({
+            userId: null,
+            action: 'update',
+            resourceType: 'Payment',
+            resourceId: saved._id,
+            before,
+            after: saved,
+            meta: { provider: 'mpesa', webhook: webhookData }
+          });
+        } catch (err) {
+          console.error('Failed to write audit from mpesa webhook', err);
+        }
+
+        // Metrics
+        try {
+          metrics.webhookCounter.inc({ provider: 'mpesa', type: 'stkCallback', status: 'received' });
+          metrics.paymentCounter.inc({ method: 'mobilemoney', status: 'completed', provider: 'mpesa' });
+          if (amountItem && amountItem.Value) metrics.paymentAmountHistogram.observe({ method: 'mobilemoney' }, Number(amountItem.Value));
+        } catch (e) {}
+
+        return saved;
       }
     }
     

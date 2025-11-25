@@ -9,6 +9,7 @@ const Invoice = require('../models/billing.model');
 const { createPrescription } = require('../services/prescriptionService');
 const estimateQuantity = require('../utils/calculateQuantity')
 const moment = require('moment');
+const auditLogger = require('../utils/auditLogger');
 
 // @desc    Get recent pharmacy activities
 // @route   GET /api/v1/pharmacy/activities
@@ -189,6 +190,50 @@ exports.createPrescription = asyncHandler(async (req, res) => {
   prescription.totalCost = totalCost;
   await prescription.save();
 
+  // Auto-create billing/invoice for prescription when there's a cost
+  try {
+    if (prescription.totalCost && prescription.totalCost > 0) {
+      const items = prescription.medications.map(m => ({
+        description: `${m.medication ? m.medication : m.name || 'Medication'}`,
+        quantity: m.quantity || 1,
+        unitPrice: m.cost ? (m.cost / (m.quantity || 1)) : 0,
+      }));
+
+      const bill = await Invoice.create({
+        patient: prescription.patient,
+        prescriptionId: prescription._id,
+        items,
+        tax: 0,
+        discount: 0,
+        currency: 'USD',
+        dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // due in 7 days
+        createdBy: req.user?.id || prescription.doctor,
+      });
+
+      // Audit invoice creation
+      auditLogger.log({
+        userId: req.user?.id,
+        action: 'create',
+        resourceType: 'Billing',
+        resourceId: bill._id,
+        after: bill.toJSON ? bill.toJSON() : bill,
+        req,
+      });
+    }
+  } catch (err) {
+    console.warn('Auto invoice creation failed:', err.message);
+  }
+
+  // Audit
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'create',
+    resourceType: 'Prescription',
+    resourceId: prescription._id,
+    after: prescription.toJSON ? prescription.toJSON() : prescription,
+    req,
+  });
+
   res.status(201).json({ success: true, data: prescription });
 });
 
@@ -233,6 +278,17 @@ exports.processPrescription = asyncHandler(async(req, res, next) => {
     // Update status to 'Processed' (or whatever you want)
     prescription.status = 'Ready';
     await prescription.save();
+
+    // Audit
+    auditLogger.log({
+      userId: req.user?.id,
+      action: 'update',
+      resourceType: 'Prescription',
+      resourceId: prescription._id,
+      before: { status: 'Pending' },
+      after: { status: prescription.status },
+      req,
+    });
 
     res.status(200).json({ message: 'Prescription processed successfully', prescription });
   } catch (error) {
@@ -285,6 +341,16 @@ exports.dispensePrescription = asyncHandler(async (req, res, next) => {
       dispensedAt: new Date()
     });
 
+    // Audit
+    auditLogger.log({
+      userId: req.user?.id,
+      action: 'dispense',
+      resourceType: 'Prescription',
+      resourceId: prescription._id,
+      after: { status: prescription.status },
+      req,
+    });
+
     res.status(200).json({ message: 'Prescription dispensed successfully', prescription });
   } catch (error) {
     console.error('Error dispensing prescription:', error);
@@ -296,7 +362,18 @@ exports.deletePrescription = asyncHandler(async(req, res, next) =>{
   
   try {
     const { id } = req.query
+    const before = await Prescription.findById(id)
     await Prescription.findByIdAndDelete(id)
+
+    // Audit
+    auditLogger.log({
+      userId: req.user?.id,
+      action: 'delete',
+      resourceType: 'Prescription',
+      resourceId: id,
+      before: before ? (before.toJSON ? before.toJSON() : before) : undefined,
+      req,
+    })
     return res.status(200).json({ message: 'Deleted successfully' })
   } catch (err) {
     return res.status(400).json({ error: 'Delete failed' })

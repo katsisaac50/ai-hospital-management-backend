@@ -1,6 +1,7 @@
 const Appointment = require('../models/appointment.model');
 const ErrorResponse = require('../utils/errorResponse');
 const asyncHandler = require('../utils/async');
+const auditLogger = require('../utils/auditLogger');
 
 // @desc    Get all appointments
 // @route   GET /api/v1/appointments
@@ -48,6 +49,16 @@ exports.createAppointment = asyncHandler(async (req, res, next) => {
 
   const appointment = await Appointment.create(req.body);
 
+  // Audit log
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'create',
+    resourceType: 'Appointment',
+    resourceId: appointment._id,
+    after: appointment.toJSON ? appointment.toJSON() : appointment,
+    req,
+  });
+
   res.status(201).json({
     success: true,
     data: appointment,
@@ -58,6 +69,7 @@ exports.createAppointment = asyncHandler(async (req, res, next) => {
 // @route   PUT /api/v1/appointments/:id
 // @access  Private
 exports.updateAppointment = asyncHandler(async (req, res, next) => {
+  const before = await Appointment.findById(req.params.id);
   const appointment = await Appointment.findByIdAndUpdate(req.params.id, req.body, {
     new: true,
     runValidators: true,
@@ -69,6 +81,17 @@ exports.updateAppointment = asyncHandler(async (req, res, next) => {
     );
   }
 
+  // Audit log
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'update',
+    resourceType: 'Appointment',
+    resourceId: appointment._id,
+    before: before ? (before.toJSON ? before.toJSON() : before) : undefined,
+    after: appointment.toJSON ? appointment.toJSON() : appointment,
+    req,
+  });
+
   res.status(200).json({
     success: true,
     data: appointment,
@@ -79,13 +102,25 @@ exports.updateAppointment = asyncHandler(async (req, res, next) => {
 // @route   DELETE /api/v1/appointments/:id
 // @access  Private
 exports.deleteAppointment = asyncHandler(async (req, res, next) => {
-  const appointment = await Appointment.findByIdAndDelete(req.params.id);
+  const appointment = await Appointment.findById(req.params.id);
 
   if (!appointment) {
     return next(
       new ErrorResponse(`Appointment not found with id of ${req.params.id}`, 404)
     );
   }
+
+  await Appointment.findByIdAndDelete(req.params.id);
+
+  // Audit log
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'delete',
+    resourceType: 'Appointment',
+    resourceId: appointment._id,
+    before: appointment.toJSON ? appointment.toJSON() : appointment,
+    req,
+  });
 
   res.status(200).json({
     success: true,

@@ -10,7 +10,11 @@ const hpp = require('hpp');
 const cors = require('cors');
 const mongoSanitize = require('express-mongo-sanitize');
 const errorHandler = require('./middlewares/error.middleware');
-const { startORAutoReleaseCron, cleaningToAvailableCron, paymentReconciliationCron
+const { 
+  startORAutoReleaseCron, 
+  cleaningToAvailableCron, 
+  paymentReconciliationCron,
+  aiEmbeddingReindexCron
  } = require("./cron/cronOR");
 
 // Route files
@@ -32,6 +36,7 @@ const payments = require('./routes/payments.routes');
 const claims = require('./routes/claims.routes');
 const encountersRoutes = require('./routes/encounter.routes')
 const aiRoutes = require('./routes/ai.routes')
+const auditRoutes = require('./routes/audit.routes');
 
 
 // Connect to database
@@ -128,6 +133,9 @@ app.use('/api/v1/payments', payments);
 app.use('/api/v1/claims', claims);
 app.use('/api/v1/encounters', encountersRoutes);
 
+// Audit logs (admin only)
+app.use('/api/v1/audits', auditRoutes);
+
 // AI Assistant endpoint
 app.use("/api/v1/ai", aiRoutes)
 
@@ -140,6 +148,21 @@ app.get('/health', (req, res) => {
     environment: config.NODE_ENV
   });
 });
+
+// Prometheus metrics endpoint (optional)
+try {
+  const { register } = require('./services/metricsService');
+  app.get('/metrics', async (req, res) => {
+    try {
+      res.set('Content-Type', register.contentType);
+      res.end(await register.metrics());
+    } catch (err) {
+      res.status(500).end(err.message || String(err));
+    }
+  });
+} catch (e) {
+  console.warn('Metrics service not available:', e.message);
+}
 
 
 // Swagger
@@ -158,15 +181,20 @@ app.use(errorHandler);
 startORAutoReleaseCron();
 cleaningToAvailableCron();
 paymentReconciliationCron();
+aiEmbeddingReindexCron();
 
 const PORT = config.PORT || 5000;
 
-const server = app.listen(
-  PORT,
-  console.log(
-    `Server running in ${config.NODE_ENV} mode on port ${PORT}`.yellow.bold
-  )
-);
+let server;
+// Only start listening when this file is executed directly (not when required by tests)
+if (require.main === module) {
+  server = app.listen(
+    PORT,
+    console.log(
+      `Server running in ${config.NODE_ENV} mode on port ${PORT}`.yellow.bold
+    )
+  );
+}
 
 // Handle unhandled promise rejections
 process.on('unhandledRejection', (err, promise) => {
@@ -174,6 +202,9 @@ process.on('unhandledRejection', (err, promise) => {
   // Close server & exit process
   server.close(() => process.exit(1));
 });
+
+// Export app for testing (tests will set NODE_ENV=test so app won't auto-listen)
+module.exports = app;
 
 
 

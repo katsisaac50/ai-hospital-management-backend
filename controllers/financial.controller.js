@@ -7,6 +7,7 @@ const currencyUtils = require('../utils/currency.utils');
 const generateInvoicePDF = require("../utils/generateInvoicePDF");
 const EmailSender = require("../services/emailSender");
 const PaymentService = require('../services/paymentService');
+const auditLogger = require('../utils/auditLogger');
 const path = require("path");
 const fs = require('fs').promises;
 
@@ -245,6 +246,16 @@ console.log('req.body', req.body);
     success: true,
     data: populatedBill,
   });
+
+  // Audit bill creation
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'create',
+    resourceType: 'Billing',
+    resourceId: invoice._id,
+    after: invoice.toJSON ? invoice.toJSON() : invoice,
+    req,
+  });
 });
 
 // @desc    Update bill
@@ -280,6 +291,16 @@ exports.updateBill = asyncHandler(async (req, res, next) => {
   res.status(200).json({
     success: true,
     data: updatedBill,
+  });
+
+  // Audit bill update
+  auditLogger.log({
+    userId: req.user?._id,
+    action: 'update',
+    resourceType: 'Billing',
+    resourceId: updatedBill._id,
+    after: updatedBill.toJSON ? updatedBill.toJSON() : updatedBill,
+    req,
   });
 });
 
@@ -339,6 +360,16 @@ exports.addPayment = asyncHandler(async (req, res, next) => {
     res.status(200).json({
       success: true,
       data: payment
+    });
+
+    // Audit manual payment
+    auditLogger.log({
+      userId: req.user?.id,
+      action: 'create',
+      resourceType: 'Payment',
+      resourceId: payment._id,
+      after: payment,
+      req,
     });
 
   } catch (error) {
@@ -608,6 +639,16 @@ exports.updateBillStatus = asyncHandler(async (req, res, next) => {
   res.status(200).json({
     success: true,
     data: bill
+  });
+
+  // Audit status change
+  auditLogger.log({
+    userId: req.user?._id,
+    action: 'update',
+    resourceType: 'Billing',
+    resourceId: bill._id,
+    after: bill.toJSON ? bill.toJSON() : bill,
+    req,
   });
 });
 

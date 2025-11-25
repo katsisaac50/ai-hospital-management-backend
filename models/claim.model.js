@@ -189,7 +189,7 @@ claimSchema.index({ patient: 1 });
 claimSchema.index({ billing: 1 });
 claimSchema.index({ 'billing.insurance': 1 });
 claimSchema.index({ submittedDate: -1 });
-claimSchema.index({ id: 1 }, { unique: true });
+// `id` field is declared with unique: true on the schema; explicit index removed
 
 const Claim = mongoose.model('Claim', claimSchema);
 

@@ -5,6 +5,7 @@ const Doctor = require('../models/doctor.model');
 const ErrorResponse = require('../utils/errorResponse');
 const asyncHandler = require('../utils/async');
 const OperatingRoom = require('../models/operatingRoom.model');
+const auditLogger = require('../utils/auditLogger');
 
 // @desc    Get all patients
 // @route   GET /api/v1/patients
@@ -40,6 +41,16 @@ exports.createPatient = asyncHandler(async (req, res, next) => {
   console.log('here is the body', req.body);
   const patient = await Patient.create(req.body);
 
+  // Audit log
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'create',
+    resourceType: 'Patient',
+    resourceId: patient._id,
+    after: patient.toJSON ? patient.toJSON() : patient,
+    req,
+  });
+
   res.status(201).json({
     success: true,
     data: patient,
@@ -51,6 +62,7 @@ exports.createPatient = asyncHandler(async (req, res, next) => {
 // @access  Private
 exports.updatePatient = asyncHandler(async (req, res, next) => {
   console.log("status to update:", req.body.status)
+  const before = await Patient.findById(req.params.id);
   const patient = await Patient.findByIdAndUpdate(req.params.id, req.body, {
     new: true,
     runValidators: true,
@@ -62,6 +74,18 @@ exports.updatePatient = asyncHandler(async (req, res, next) => {
     );
   }
 console.log("status to update:", patient)
+
+  // Audit log
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'update',
+    resourceType: 'Patient',
+    resourceId: patient._id,
+    before: before ? (before.toJSON ? before.toJSON() : before) : undefined,
+    after: patient.toJSON ? patient.toJSON() : patient,
+    req,
+  });
+
   res.status(200).json({
     success: true,
     data: patient,
@@ -72,13 +96,25 @@ console.log("status to update:", patient)
 // @route   DELETE /api/v1/patients/:id
 // @access  Private
 exports.deletePatient = asyncHandler(async (req, res, next) => {
-  const patient = await Patient.findByIdAndDelete(req.params.id);
+  const patient = await Patient.findById(req.params.id);
 
   if (!patient) {
     return next(
       new ErrorResponse(`Patient not found with id of ${req.params.id}`, 404)
     );
   }
+
+  await Patient.findByIdAndDelete(req.params.id);
+
+  // Audit log
+  auditLogger.log({
+    userId: req.user?.id,
+    action: 'delete',
+    resourceType: 'Patient',
+    resourceId: patient._id,
+    before: patient.toJSON ? patient.toJSON() : patient,
+    req,
+  });
 
   res.status(200).json({
     success: true,

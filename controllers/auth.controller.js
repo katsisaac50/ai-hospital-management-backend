@@ -25,6 +25,17 @@ exports.register = async (req, res, next) => {
       expiresIn: config.JWT_EXPIRE,
     });
 
+    // Audit create user
+    const auditLogger = require('../utils/auditLogger');
+    auditLogger.log({
+      userId: user._id,
+      action: 'create',
+      resourceType: 'User',
+      resourceId: user._id,
+      after: { id: user._id, name: user.name, email: user.email, role: user.role },
+      req
+    });
+
     res.status(201).json({
       success: true,
       token,
@@ -114,6 +125,18 @@ exports.updatePassword = asyncHandler(async (req, res, next) => {
 
   // 4. Create new token
   const token = user.getSignedJwtToken();
+
+  // Audit password change
+  const auditLogger = require('../utils/auditLogger');
+  auditLogger.log({
+    userId: user._id,
+    action: 'update',
+    resourceType: 'User',
+    resourceId: user._id,
+    before: { id: user._id, passwordChangedAt: user.passwordChangedAt },
+    after: { passwordChangedAt: user.passwordChangedAt },
+    req,
+  });
 
   res.status(200).json({
     success: true,
