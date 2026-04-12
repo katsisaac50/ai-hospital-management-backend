@@ -8,7 +8,7 @@ class EmailQueue {
   }
 
   async initialize() {
-    if (this.queue || process.env.EMAIL_QUEUE_ENABLED === 'false') return;
+    if (this.queue || process.env.EMAIL_QUEUE_ENABLED === 'false' || process.env.NODE_ENV === 'test') return;
 
     this.queue = new Bull('email', {
       redis: {
@@ -36,8 +36,19 @@ class EmailQueue {
   }
 
   async addToQueue(mailOptions) {
+    if (process.env.EMAIL_QUEUE_ENABLED === 'false' || process.env.NODE_ENV === 'test') {
+      return { id: `test-${Date.now()}`, data: mailOptions };
+    }
+
     if (!this.queue) await this.initialize();
     return this.queue.add(mailOptions);
+  }
+
+  async close() {
+    if (this.queue) {
+      try { await this.queue.close(); } catch (e) {}
+      this.queue = null;
+    }
   }
 }
 

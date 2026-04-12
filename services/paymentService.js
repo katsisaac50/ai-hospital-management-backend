@@ -1,6 +1,17 @@
 const Payment = require('../models/payment.model');
 const Billing = require('../models/billing.model');
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+// Create Stripe client lazily — some test environments load modules before
+// setup code runs, causing the Stripe constructor to throw if the env var
+// isn't set yet. Using a getter ensures tests can set a dummy key in
+// `tests/setup.js` and avoid crashes.
+let stripeClient;
+function getStripe() {
+  if (!stripeClient) {
+    const key = process.env.STRIPE_SECRET_KEY || 'sk_test_lazy_dummy';
+    stripeClient = require('stripe')(key);
+  }
+  return stripeClient;
+}
 const currencyUtils = require("../utils/currency.utils");
 const metrics = require('./metricsService');
 
@@ -10,6 +21,7 @@ class PaymentService {
 async processStripePayment(paymentIntentId, expectedAmount = null) {
   try {
     // Retrieve the payment intent from Stripe
+    const stripe = getStripe();
     const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
     
     // Verify the payment intent status

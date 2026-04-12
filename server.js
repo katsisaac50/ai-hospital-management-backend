@@ -33,14 +33,18 @@ const dispenseRoutes = require('./routes/dispense.routes');
 const servicesRoutes = require('./routes/services.routes');
 const testOptionsRouter = require("./routes/testOptions.routes");
 const payments = require('./routes/payments.routes');
+const notificationsRoutes = require('./routes/notifications.routes');
 const claims = require('./routes/claims.routes');
 const encountersRoutes = require('./routes/encounter.routes')
 const aiRoutes = require('./routes/ai.routes')
 const auditRoutes = require('./routes/audit.routes');
 
 
-// Connect to database
-connectDB();
+// Connect to database only when not running unit tests. Tests create their
+// own in-memory database to avoid touching developer/production databases.
+if (process.env.NODE_ENV !== 'test') {
+  connectDB();
+}
 
 // Initialize express
 const app = express();
@@ -130,6 +134,8 @@ app.use('/api/v1/dispenselog', dispenseRoutes);
 app.use('/api/v1/services', servicesRoutes);
 app.use("/api/v1/test-options", testOptionsRouter);
 app.use('/api/v1/payments', payments);
+// Keep backwards-compatible notifications endpoints mounted at /api/v1/notifications
+app.use('/api/v1/notifications', notificationsRoutes);
 app.use('/api/v1/claims', claims);
 app.use('/api/v1/encounters', encountersRoutes);
 
@@ -178,10 +184,18 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 // Error handler middleware
 app.use(errorHandler);
 
-startORAutoReleaseCron();
-cleaningToAvailableCron();
-paymentReconciliationCron();
-aiEmbeddingReindexCron();
+// Do not run scheduled background cron jobs while running tests.
+if (process.env.NODE_ENV !== 'test') {
+  // Only start scheduled background jobs when running the server in a
+  // non-test environment. Tests manage DB lifecycle and should not run
+  // scheduled jobs which can race with test teardown.
+  if (process.env.NODE_ENV !== 'test') {
+    startORAutoReleaseCron();
+    cleaningToAvailableCron();
+    paymentReconciliationCron();
+    aiEmbeddingReindexCron();
+  }
+}
 
 const PORT = config.PORT || 5000;
 

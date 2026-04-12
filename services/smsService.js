@@ -6,7 +6,9 @@ const metrics = require('./metricsService');
 
 class SMSService {
   constructor() {
-    this.useQueue = process.env.SMS_QUEUE_ENABLED !== 'false';
+    // Keep constructor lightweight; read the current environment setting when
+    // sending to ensure tests that set env variables at setup time behave
+    // deterministically even if the module was required earlier.
   }
 
   async sendSMS({ to, body, paymentId = null }) {
@@ -28,7 +30,8 @@ class SMSService {
       logger.warn('Failed to create SMS delivery record:', err.message);
     }
 
-    if (this.useQueue) {
+    const useQueue = process.env.SMS_QUEUE_ENABLED !== 'false';
+    if (useQueue) {
       // enqueue for background processing
       try {
         await smsQueue.addToQueue({ to, body, smsDeliveryId: smsRecord?._id });

@@ -49,7 +49,10 @@ const patientSchema = new mongoose.Schema({
   email: {
     type: String,
     lowercase: true,
+    // Make the unique index sparse so multiple documents without an email
+    // (null/undefined) do not conflict in tests and bulk imports.
     unique: true,
+    sparse: true,
     match: [/^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/, 'Please add a valid email'],
   },
   emergencyContact: {
