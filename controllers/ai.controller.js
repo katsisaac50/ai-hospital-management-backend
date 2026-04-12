@@ -51,7 +51,7 @@ async function retrieveRelevantDocs(query, mode) {
  * @route POST /api/v1/ai
  */
 exports.askAI = asyncHandler(async (req, res) => {
-  console.log("Isaac the wizard")
+  
   const { query, sessionId: clientSessionId, patientId } = req.body;
   const user = req.user;
 
